@@ -37,7 +37,11 @@ class ProfileAdapter(
         val isActive = profile.id == activeId
 
         holder.name.text = profile.name
-        holder.model.text = profile.model
+        holder.model.text = if (profile.audioModel.isNotBlank()) {
+            "${profile.model} · 语音 ${profile.audioModel}"
+        } else {
+            profile.model
+        }
         holder.baseUrl.text = profile.baseUrl
         holder.badge.visibility = if (isActive) View.VISIBLE else View.GONE
 

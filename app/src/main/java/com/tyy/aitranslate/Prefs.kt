@@ -34,7 +34,8 @@ object Prefs {
                         name = o.optString("name"),
                         baseUrl = o.optString("baseUrl"),
                         apiKey = o.optString("apiKey"),
-                        model = o.optString("model")
+                        model = o.optString("model"),
+                        audioModel = o.optString("audioModel", "")
                     )
                 )
             }
@@ -52,6 +53,7 @@ object Prefs {
             o.put("baseUrl", p.baseUrl)
             o.put("apiKey", p.apiKey)
             o.put("model", p.model)
+            o.put("audioModel", p.audioModel)
             array.put(o)
         }
         prefs(context).edit().putString(KEY_PROFILES, array.toString()).apply()
@@ -161,7 +163,10 @@ object Prefs {
         list.add(
             0,
             HistoryEntry(
-                id = System.currentTimeMillis(),
+                id = maxOf(
+                    System.currentTimeMillis(),
+                    (list.maxOfOrNull { it.id } ?: 0L) + 1
+                ),
                 source = source,
                 target = target,
                 input = input,

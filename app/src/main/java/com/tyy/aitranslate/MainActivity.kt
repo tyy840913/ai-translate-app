@@ -59,6 +59,7 @@ class MainActivity : AppCompatActivity() {
         const val AUTO_DELAY_MS = 300L
         const val CLIPBOARD_BANNER_MS = 6000L
         const val STATE_PENDING_PHOTO = "state_pending_photo"
+        const val STATE_PENDING_AUDIO = "state_pending_audio"
     }
 
     private lateinit var drawerLayout: DrawerLayout
@@ -83,6 +84,7 @@ class MainActivity : AppCompatActivity() {
     private lateinit var clipboardPreview: TextView
     private lateinit var btnClear: ImageButton
     private lateinit var btnCamera: ImageButton
+    private lateinit var btnVoice: ImageButton
     private lateinit var btnTranslate: ImageButton
     private lateinit var photoContainer: View
     private lateinit var photoPreview: ImageView
@@ -98,8 +100,11 @@ class MainActivity : AppCompatActivity() {
     private var restoring = false
     private var hasTranslation = false
     private var pendingPhotoUri: Uri? = null
+    private var pendingAudioUri: Uri? = null
     private var photoUri: Uri? = null
     private var photoBase64: String? = null
+    private var cachedFilterSource: String? = null
+    private var cachedFilterRegexes: List<Regex> = emptyList()
     private var lastViewportHeight = 0
     // 收起键盘后的全屏视口高：键盘态定位用它预留收起后的滚动上限，
     // 防止收起键盘时 scrollY 超限被系统强制回弹
@@ -151,6 +156,19 @@ class MainActivity : AppCompatActivity() {
         registerForActivityResult(ActivityResultContracts.GetContent()) { uri ->
             if (uri == null) return@registerForActivityResult
             processPickedImage(uri, fallback = false)
+        }
+
+    private val audioRecordLauncher =
+        registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
+            if (result.resultCode != RESULT_OK) return@registerForActivityResult
+            val uri = result.data?.data ?: return@registerForActivityResult
+            startAudioTranslation(uri)
+        }
+
+    private val audioFileLauncher =
+        registerForActivityResult(ActivityResultContracts.GetContent()) { uri ->
+            if (uri == null) return@registerForActivityResult
+            startAudioTranslation(uri)
         }
 
     /**
@@ -312,6 +330,9 @@ class MainActivity : AppCompatActivity() {
         savedInstanceState?.getString(STATE_PENDING_PHOTO)?.let {
             pendingPhotoUri = Uri.parse(it)
         }
+        savedInstanceState?.getString(STATE_PENDING_AUDIO)?.let {
+            pendingAudioUri = Uri.parse(it)
+        }
         setContentView(R.layout.activity_main)
 
         drawerLayout = findViewById(R.id.drawer_layout)
@@ -337,6 +358,7 @@ class MainActivity : AppCompatActivity() {
         btnFullscreen = findViewById(R.id.btn_fullscreen)
         btnClear = findViewById(R.id.btn_clear)
         btnCamera = findViewById(R.id.btn_camera)
+        btnVoice = findViewById(R.id.btn_voice)
         btnTranslate = findViewById(R.id.btn_translate)
         photoContainer = findViewById(R.id.photo_container)
         photoPreview = findViewById(R.id.photo_preview)
@@ -446,6 +468,7 @@ class MainActivity : AppCompatActivity() {
             override fun afterTextChanged(s: Editable?) {
                 val text = s?.toString().orEmpty()
                 if (restoring) return
+                pendingAudioUri = null
                 // 部分输入法在 multiline 下把回车作为字符提交（不产生 KeyEvent）：
                 // 键盘可见时视为「回车翻译」，移除该换行并立即请求。
                 if (keyboardVisible && text.endsWith("\n")) {
@@ -495,13 +518,18 @@ class MainActivity : AppCompatActivity() {
 
         btnTranslate.setOnClickListener { translateNow(true) }
         btnCamera.setOnClickListener { choosePhotoSource() }
+        btnVoice.setOnClickListener { chooseVoiceSource() }
         btnCopy.setOnClickListener { copyTranslation() }
         btnShare.setOnClickListener { shareTranslation() }
         btnFullscreen.setOnClickListener { openFullscreen() }
         photoPreview.setOnClickListener { openPhotoFullscreen() }
         btnSpeak.setOnClickListener { speakTranslation() }
         btnRetry.setOnClickListener {
-            if (photoUri != null) translatePhoto() else translateNow(false)
+            when {
+                photoUri != null -> translatePhoto()
+                pendingAudioUri != null -> pendingAudioUri?.let { transcribeAudio(it) }
+                else -> translateNow(false)
+            }
         }
         clipboardBanner.setOnClickListener { translateClipboard() }
 
@@ -539,11 +567,15 @@ class MainActivity : AppCompatActivity() {
                 }
             }
         })
+
+        // 其他 App 分享文本/图片或划词翻译时直接带入
+        handleIncomingIntent(intent)
     }
 
     override fun onSaveInstanceState(outState: Bundle) {
         super.onSaveInstanceState(outState)
         pendingPhotoUri?.let { outState.putString(STATE_PENDING_PHOTO, it.toString()) }
+        pendingAudioUri?.let { outState.putString(STATE_PENDING_AUDIO, it.toString()) }
     }
 
     override fun onResume() {
@@ -560,6 +592,10 @@ class MainActivity : AppCompatActivity() {
         when {
             // 翻译进行中（loading 转圈）不重发：切后台再回来时
             // hasTranslation 仍是 false，不加进度判断会被误判成「失败待重试」而重复请求
+            pendingAudioUri != null && !hasTranslation && progress.visibility != View.VISIBLE -> {
+                handler.removeCallbacks(translateRunnable)
+                handler.postDelayed({ pendingAudioUri?.let { transcribeAudio(it) } }, 300)
+            }
             photoUri != null && !hasTranslation && progress.visibility != View.VISIBLE -> {
                 handler.removeCallbacks(translateRunnable)
                 handler.postDelayed({ translatePhoto() }, 300)
@@ -627,15 +663,21 @@ class MainActivity : AppCompatActivity() {
      * - 其余由「自定义规则」页的过滤规则决定：每行一条正则，
      *   命中任意一条 → 不提示；空行和 # 开头的行是注释。
      * - 混合文本里的 URL 不误伤（含其他可译内容，翻译时 URL 本来就保持原样）。
+     * 规则文本未变时复用已编译的正则，避免每次窗口聚焦都重新编译。
      */
     private fun worthPrompting(text: String): Boolean {
         // 保底规则：规则文本全被清空/改坏时，纯数字符号也不至于弹提示
         if (text.none { it.isLetter() }) return false
         val rules = Prefs.promptFilter(this).ifBlank { Prompts.DEFAULT_FILTER }
-        for (line in rules.lineSequence()) {
-            val pattern = line.trim()
-            if (pattern.isEmpty() || pattern.startsWith("#")) continue
-            val regex = runCatching { Regex(pattern) }.getOrNull() ?: continue
+        if (rules != cachedFilterSource) {
+            cachedFilterSource = rules
+            cachedFilterRegexes = rules.lineSequence()
+                .map { it.trim() }
+                .filter { it.isNotEmpty() && !it.startsWith("#") }
+                .mapNotNull { runCatching { Regex(it) }.getOrNull() }
+                .toList()
+        }
+        for (regex in cachedFilterRegexes) {
             if (regex.containsMatchIn(text)) return false
         }
         return true
@@ -1184,14 +1226,139 @@ class MainActivity : AppCompatActivity() {
         val sheet = BottomSheetDialog(this)
         sheet.setContentView(R.layout.sheet_photo_source)
         sheet.findViewById<View>(R.id.option_camera)?.setOnClickListener {
+            pendingAudioUri = null
             sheet.dismiss()
             takePhoto()
         }
         sheet.findViewById<View>(R.id.option_gallery)?.setOnClickListener {
+            pendingAudioUri = null
             sheet.dismiss()
             galleryLauncher.launch("image/*")
         }
         sheet.show()
+    }
+
+    /** 语音翻译入口：录音（系统录音器）或选择已有音频文件。 */
+    private fun chooseVoiceSource() {
+        val sheet = BottomSheetDialog(this)
+        sheet.setContentView(R.layout.sheet_voice_source)
+        sheet.findViewById<View>(R.id.option_record)?.setOnClickListener {
+            sheet.dismiss()
+            recordAudio()
+        }
+        sheet.findViewById<View>(R.id.option_audio_file)?.setOnClickListener {
+            sheet.dismiss()
+            audioFileLauncher.launch("audio/*")
+        }
+        sheet.show()
+    }
+
+    private fun recordAudio() {
+        // 调系统录音器，不需要本 App 申请麦克风权限；结果通过 data.data 返回
+        val intent = Intent(MediaStore.Audio.Media.RECORD_SOUND_ACTION)
+        try {
+            audioRecordLauncher.launch(intent)
+        } catch (_: ActivityNotFoundException) {
+            toast(getString(R.string.audio_record_unavailable))
+        } catch (_: Exception) {
+            toast(getString(R.string.audio_record_unavailable))
+        }
+    }
+
+    private fun startAudioTranslation(uri: Uri) {
+        pendingAudioUri = uri
+        transcribeAudio(uri)
+    }
+
+    /**
+     * 语音翻译第一步：上传音频到 /audio/transcriptions 转成文字，
+     * 成功后把文字填入输入框并走现有文本翻译流程（智能目标语言、历史记录都复用）。
+     */
+    private fun transcribeAudio(uri: Uri) {
+        handler.removeCallbacks(translateRunnable)
+        val profile = Prefs.activeProfile(this)
+        if (profile == null) {
+            updateApiBanner()
+            showErrorText(getString(R.string.api_not_configured))
+            return
+        }
+        clearPhotoState()
+        hideKeyboard()
+        val displayTarget =
+            if (targetLang == Languages.SMART) getString(R.string.smart_target) else targetLang
+        val seq = ++requestSeq
+        showLoading(displayTarget, getString(R.string.transcribing))
+
+        executor.execute {
+            val audio = AudioUtils.read(this, uri)
+            val data = audio.getOrNull()
+            val transcribed = if (data == null) {
+                Result.failure<String>(
+                    audio.exceptionOrNull()
+                        ?: java.io.IOException(getString(R.string.audio_read_failed))
+                )
+            } else {
+                TranslateClient.transcribe(profile, data.bytes, data.fileName, data.mimeType)
+            }
+            handler.post {
+                if (seq != requestSeq || isFinishing || isDestroyed) return@post
+                val text = transcribed.getOrNull()?.trim().orEmpty()
+                if (text.isEmpty()) {
+                    val error = transcribed.exceptionOrNull()
+                        ?: java.io.IOException(getString(R.string.audio_no_text))
+                    showErrorText(
+                        getString(R.string.translate_failed, friendlyError(error))
+                    )
+                    return@post
+                }
+                pendingAudioUri = null
+                restoring = true
+                inputText.setText(text)
+                inputText.setSelection(text.length)
+                restoring = false
+                translateNow(false)
+            }
+        }
+    }
+
+    /** 处理其他 App 分享进来的文本/图片与划词翻译（ACTION_PROCESS_TEXT）。 */
+    @Suppress("DEPRECATION")
+    private fun handleIncomingIntent(intent: Intent?) {
+        if (intent == null) return
+        when (intent.action) {
+            Intent.ACTION_SEND -> {
+                val type = intent.type.orEmpty()
+                if (type.startsWith("image/")) {
+                    val uri = intent.getParcelableExtra<Uri>(Intent.EXTRA_STREAM)
+                    if (uri != null) {
+                        pendingAudioUri = null
+                        processPickedImage(uri, fallback = false)
+                    }
+                    return
+                }
+                val text = intent.getCharSequenceExtra(Intent.EXTRA_TEXT)?.toString().orEmpty()
+                applyIncomingText(text)
+            }
+            Intent.ACTION_PROCESS_TEXT -> {
+                val text = intent.getCharSequenceExtra(Intent.EXTRA_PROCESS_TEXT)
+                    ?.toString().orEmpty()
+                applyIncomingText(text)
+            }
+        }
+    }
+
+    private fun applyIncomingText(text: String) {
+        val trimmed = text.trim()
+        if (trimmed.isEmpty()) return
+        clearPhotoState()
+        pendingAudioUri = null
+        requestSeq++
+        handler.removeCallbacks(translateRunnable)
+        restoring = true
+        inputText.setText(trimmed)
+        inputText.setSelection(trimmed.length)
+        restoring = false
+        // 随后 onResume 会检测到输入框非空且无译文，自动触发翻译
     }
 
     private fun takePhoto() {
@@ -1266,7 +1433,10 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    private fun showLoading(target: String) {
+    private fun showLoading(
+        target: String,
+        message: String = getString(R.string.translating)
+    ) {
         lastOutputTarget = target
         divider.visibility = View.VISIBLE
         outputArea.visibility = View.VISIBLE
@@ -1275,7 +1445,7 @@ class MainActivity : AppCompatActivity() {
         btnRetry.visibility = View.GONE
         outputLang.visibility = View.VISIBLE
         outputLang.text = getString(R.string.to_lang, target)
-        outputText.text = getString(R.string.translating)
+        outputText.text = message
         outputText.setTextColor(ContextCompat.getColor(this, R.color.text_hint))
         hasTranslation = false
         setActionsEnabled(false)
@@ -1484,6 +1654,7 @@ class MainActivity : AppCompatActivity() {
         restoring = true
         inputText.setText("")
         restoring = false
+        pendingAudioUri = null
         clearPhotoState()
         requestSeq++
         handler.removeCallbacks(translateRunnable)
@@ -1510,9 +1681,9 @@ class MainActivity : AppCompatActivity() {
 
     private fun appVersionName(): String {
         return try {
-            packageManager.getPackageInfo(packageName, 0).versionName ?: "2.3.38"
+            packageManager.getPackageInfo(packageName, 0).versionName ?: BuildConfig.VERSION_NAME
         } catch (_: Exception) {
-            "2.3.38"
+            BuildConfig.VERSION_NAME
         }
     }
 

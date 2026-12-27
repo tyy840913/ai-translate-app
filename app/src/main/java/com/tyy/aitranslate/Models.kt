@@ -5,7 +5,9 @@ data class ApiProfile(
     val name: String,
     val baseUrl: String,
     val apiKey: String,
-    val model: String
+    val model: String,
+    /** 语音转写模型（/audio/transcriptions），留空时回退使用 model。 */
+    val audioModel: String = ""
 )
 
 data class HistoryEntry(

@@ -84,16 +84,19 @@ class SettingsActivity : AppCompatActivity() {
         val nameLayout = view.findViewById<TextInputLayout>(R.id.input_name_layout)
         val urlLayout = view.findViewById<TextInputLayout>(R.id.input_base_url_layout)
         val modelLayout = view.findViewById<TextInputLayout>(R.id.input_model_layout)
+        val audioModelLayout = view.findViewById<TextInputLayout>(R.id.input_audio_model_layout)
         val nameInput = view.findViewById<TextInputEditText>(R.id.input_name)
         val urlInput = view.findViewById<TextInputEditText>(R.id.input_base_url)
         val keyInput = view.findViewById<TextInputEditText>(R.id.input_api_key)
         val modelInput = view.findViewById<TextInputEditText>(R.id.input_model)
+        val audioModelInput = view.findViewById<TextInputEditText>(R.id.input_audio_model)
 
         profile?.let {
             nameInput.setText(it.name)
             urlInput.setText(it.baseUrl)
             keyInput.setText(it.apiKey)
             modelInput.setText(it.model)
+            audioModelInput.setText(it.audioModel)
         }
 
         // 获取平台模型列表：用当前填写的接口地址和密钥（可能是编辑中未保存的值），
@@ -149,11 +152,14 @@ class SettingsActivity : AppCompatActivity() {
                 nameLayout.error = null
                 urlLayout.error = null
                 modelLayout.error = null
+                audioModelLayout.error = null
 
                 var name = nameInput.text?.toString()?.trim().orEmpty()
                 var url = urlInput.text?.toString()?.trim().orEmpty()
                 val key = keyInput.text?.toString()?.trim().orEmpty()
                 val model = modelInput.text?.toString()?.trim().orEmpty()
+                val audioModel =
+                    audioModelInput.text?.toString()?.trim().orEmpty()
 
                 if (url.isEmpty()) {
                     urlLayout.error = getString(R.string.please_enter_url)
@@ -173,13 +179,19 @@ class SettingsActivity : AppCompatActivity() {
                 if (profile == null) {
                     val saved = Prefs.addProfile(
                         this,
-                        ApiProfile(0L, name, url, key, model)
+                        ApiProfile(0L, name, url, key, model, audioModel)
                     )
                     Prefs.setActiveProfile(this, saved.id)
                 } else {
                     Prefs.updateProfile(
                         this,
-                        profile.copy(name = name, baseUrl = url, apiKey = key, model = model)
+                        profile.copy(
+                            name = name,
+                            baseUrl = url,
+                            apiKey = key,
+                            model = model,
+                            audioModel = audioModel
+                        )
                     )
                 }
                 reload()

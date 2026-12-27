@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">AI 翻译</string>
-    <string name="app_tagline">OpenAI 兼容 · 自动翻译</string>
+    <string name="app_tagline">OpenAI 兼容 · 文本 / 图片 / 语音</string>
 
     <string name="menu">打开菜单</string>
     <string name="history">翻译历史</string>
@@ -11,7 +11,7 @@
 
     <string name="version_format">版本 %1$s</string>
     <string name="about_title">关于 AI 翻译</string>
-    <string name="about_message">AI 翻译 v%1$s\n\n只支持 OpenAI 兼容接口（Chat Completions），可添加多个配置并随时切换。\n\n默认智能翻译：输入中文自动翻译成英文，输入其他语言自动翻译成中文；点击左下角的目标语言可手动切换。右下角刷新按钮可重新翻译。\n\n支持拍照翻译：拍摄包含文字的图片，App 会把图片发送给支持视觉能力的模型并显示译文。\n\n输入文字后停顿约 1 秒会自动翻译，字数不设上限。\n\nAPI Key 与历史记录仅保存在本机应用私有目录，不会上传到任何第三方服务器；翻译内容只会发送到你配置的接口。</string>
+    <string name="about_message">AI 翻译 v%1$s\n\n只支持 OpenAI 兼容接口（Chat Completions 与 Audio Transcriptions），可添加多个配置并随时切换。\n\n默认智能翻译：输入中文自动翻译成英文，输入其他语言自动翻译成中文；点击左下角的目标语言可手动切换。右下角刷新按钮可重新翻译。\n\n支持拍照翻译：拍摄包含文字的图片，App 会把图片发送给支持视觉能力的模型并显示译文。\n\n支持语音翻译：录音或选择音频文件，App 先用语音转写模型（/audio/transcriptions）识别成文字，再自动翻译。\n\n输入文字后停顿约 1 秒会自动翻译，字数不设上限。\n\nAPI Key 与历史记录仅保存在本机应用私有目录，不会上传到任何第三方服务器；翻译内容只会发送到你配置的接口。</string>
 
     <string name="input_hint">输入或粘贴需要翻译的文字…</string>
     <string name="clear_input">清空输入</string>
@@ -29,6 +29,16 @@
     <string name="photo_from_gallery">从相册选择</string>
     <string name="image_translation">📷 图片翻译</string>
     <string name="image_history_hint">图片翻译记录仅保留译文</string>
+    <string name="voice_translate">语音翻译</string>
+    <string name="voice_source_title">翻译语音</string>
+    <string name="voice_from_record">录音</string>
+    <string name="voice_from_file">选择音频文件</string>
+    <string name="audio_model">语音转写模型（可选）</string>
+    <string name="transcribing">语音识别中…</string>
+    <string name="audio_no_text">未识别到语音内容</string>
+    <string name="audio_read_failed">无法读取音频</string>
+    <string name="audio_too_large">音频文件过大（上限 25 MB）</string>
+    <string name="audio_record_unavailable">没有可用的录音应用，请改用选择音频文件</string>
     <string name="translating">翻译中…</string>
     <string name="to_lang">→ %1$s</string>
     <string name="copy">复制译文</string>
@@ -67,14 +77,14 @@
     <string name="delete_history_message">确定删除这条翻译记录吗？</string>
     <string name="clear_history_action">清空全部历史</string>
 
-    <string name="settings_info">只支持 OpenAI 兼容接口（Chat Completions）。添加后点击卡片切换使用，长按卡片可编辑或删除。API Key 仅保存在本机。</string>
+    <string name="settings_info">支持 OpenAI 兼容接口：对话模型（Chat Completions，用于文本与图片）和语音转写模型（Audio Transcriptions，用于语音）。添加后点击卡片切换使用，长按卡片可编辑或删除。API Key 仅保存在本机。</string>
     <string name="add_api">添加接口</string>
     <string name="edit_api">编辑接口</string>
     <string name="api_name">名称</string>
     <string name="base_url">接口地址（Base URL）</string>
     <string name="api_key">API Key</string>
     <string name="model">模型</string>
-    <string name="dialog_profile_hint">请求地址会自动补全为 Base URL + /chat/completions；Key 仅保存在本机。</string>
+    <string name="dialog_profile_hint">文本与图片会自动补全为 Base URL + /chat/completions；语音会补全为 Base URL + /audio/transcriptions（语音转写模型留空则复用上面的模型）。Key 仅保存在本机。</string>
     <string name="please_enter_url">请输入接口地址</string>
     <string name="please_enter_model">请输入模型名称</string>
     <string name="fetch_models">获取模型列表</string>

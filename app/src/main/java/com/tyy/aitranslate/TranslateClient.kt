@@ -2,6 +2,7 @@ package com.tyy.aitranslate
 
 import org.json.JSONArray
 import org.json.JSONObject
+import java.io.ByteArrayOutputStream
 import java.io.IOException
 import java.net.HttpURLConnection
 import java.net.URI
@@ -203,7 +204,7 @@ object TranslateClient {
                 doOutput = true
                 setRequestProperty("Content-Type", "application/json; charset=utf-8")
                 setRequestProperty("Accept", "application/json")
-                setRequestProperty("User-Agent", "AITranslate/2.3.38 (Android)")
+                setRequestProperty("User-Agent", userAgent())
                 if (profile.apiKey.isNotBlank()) {
                     setRequestProperty("Authorization", "Bearer ${profile.apiKey.trim()}")
                 }
@@ -292,7 +293,7 @@ object TranslateClient {
                 doOutput = true
                 setRequestProperty("Content-Type", "application/json; charset=utf-8")
                 setRequestProperty("Accept", "text/event-stream")
-                setRequestProperty("User-Agent", "AITranslate/2.3.38 (Android)")
+                setRequestProperty("User-Agent", userAgent())
                 if (profile.apiKey.isNotBlank()) {
                     setRequestProperty("Authorization", "Bearer ${profile.apiKey.trim()}")
                 }
@@ -358,7 +359,7 @@ object TranslateClient {
                 connectTimeout = CONNECT_TIMEOUT
                 readTimeout = 30_000
                 setRequestProperty("Accept", "application/json")
-                setRequestProperty("User-Agent", "AITranslate/2.3.38 (Android)")
+                setRequestProperty("User-Agent", userAgent())
                 if (apiKey.isNotBlank()) {
                     setRequestProperty("Authorization", "Bearer ${apiKey.trim()}")
                 }
@@ -413,6 +414,122 @@ object TranslateClient {
             "$value/v1/models"
         } else {
             "$value/models"
+        }
+    }
+
+    private fun userAgent(): String = "AITranslate/${BuildConfig.VERSION_NAME} (Android)"
+
+    /**
+     * 语音转写：把音频以 multipart/form-data 上传到 OpenAI 兼容的
+     * /audio/transcriptions，返回识别出的文字。模型优先用语音转写模型，
+     * 未单独填写时回退到普通模型。
+     */
+    fun transcribe(
+        profile: ApiProfile,
+        audio: ByteArray,
+        fileName: String,
+        mimeType: String
+    ): Result<String> {
+        return try {
+            if (profile.baseUrl.isBlank()) {
+                return Result.failure(IOException("请先在设置中填写接口地址"))
+            }
+            val model = profile.audioModel.trim().ifBlank { profile.model.trim() }
+            if (model.isBlank()) {
+                return Result.failure(IOException("请先在设置中填写语音模型名称"))
+            }
+            val safeName = fileName.replace("\"", "").replace("\r", "").replace("\n", "")
+                .ifBlank { "audio.m4a" }
+            val safeType = mimeType.replace("\r", "").replace("\n", "")
+                .ifBlank { "application/octet-stream" }
+
+            val boundary = "----AITranslate" + System.nanoTime()
+            val out = ByteArrayOutputStream()
+            fun writeText(s: String) = out.write(s.toByteArray(Charsets.UTF_8))
+            writeText("--$boundary\r\n")
+            writeText("Content-Disposition: form-data; name=\"model\"\r\n\r\n")
+            writeText("$model\r\n")
+            writeText("--$boundary\r\n")
+            writeText("Content-Disposition: form-data; name=\"file\"; filename=\"$safeName\"\r\n")
+            writeText("Content-Type: $safeType\r\n\r\n")
+            out.write(audio)
+            writeText("\r\n--$boundary--\r\n")
+            val payload = out.toByteArray()
+
+            val connection =
+                (URL(transcriptionsEndpoint(profile.baseUrl)).openConnection() as HttpURLConnection).apply {
+                    requestMethod = "POST"
+                    connectTimeout = CONNECT_TIMEOUT
+                    readTimeout = READ_TIMEOUT
+                    doOutput = true
+                    setRequestProperty("Content-Type", "multipart/form-data; boundary=$boundary")
+                    setRequestProperty("Accept", "application/json")
+                    setRequestProperty("User-Agent", userAgent())
+                    if (profile.apiKey.isNotBlank()) {
+                        setRequestProperty("Authorization", "Bearer ${profile.apiKey.trim()}")
+                    }
+                }
+            connection.outputStream.use { it.write(payload) }
+
+            val code = connection.responseCode
+            val stream = if (code in 200..299) connection.inputStream else connection.errorStream
+            val body = stream?.bufferedReader(Charsets.UTF_8)
+                ?.use { it.readText() }.orEmpty()
+            connection.disconnect()
+
+            if (code !in 200..299) {
+                val detail = errorDetail(body)
+                return Result.failure(
+                    IOException("HTTP $code" + if (detail.isBlank()) "" else "：$detail")
+                )
+            }
+
+            val text = parseTranscript(body)
+            if (text.isBlank()) {
+                Result.failure(
+                    IOException("未识别到语音内容（请确认模型支持 /audio/transcriptions）")
+                )
+            } else {
+                Result.success(text.trim())
+            }
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
+    /** 解析转写响应：标准为 {"text": "..."}，兼容直接返回纯文本的服务。 */
+    private fun parseTranscript(body: String): String {
+        val trimmed = body.trim()
+        if (trimmed.isEmpty()) return ""
+        return try {
+            val json = JSONObject(trimmed)
+            json.optString("text").ifBlank { json.optString("result") }
+        } catch (_: Exception) {
+            // 有些兼容服务（response_format=text 类）直接返回纯文本
+            if (trimmed.startsWith("<")) "" else trimmed
+        }
+    }
+
+    /** 语音转写地址：/audio/transcriptions，路径补全规则与 endpoint() 对称。 */
+    fun transcriptionsEndpoint(baseUrl: String): String {
+        var value = baseUrl.trim()
+        if (!value.startsWith("http://") && !value.startsWith("https://")) {
+            value = "https://$value"
+        }
+        value = value.trimEnd('/')
+        if (value.endsWith("/audio/transcriptions")) return value
+        if (value.endsWith("/chat/completions")) {
+            return value.removeSuffix("/chat/completions") + "/audio/transcriptions"
+        }
+        val path = try {
+            URI(value).path.orEmpty()
+        } catch (_: Exception) {
+            ""
+        }
+        return if (path.isBlank() || path == "/") {
+            "$value/v1/audio/transcriptions"
+        } else {
+            "$value/audio/transcriptions"
         }
     }
 

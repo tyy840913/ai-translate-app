@@ -11,8 +11,8 @@ android {
         applicationId = "com.tyy.aitranslate"
         minSdk = 26
         targetSdk = 34
-        versionCode = 86
-        versionName = "2.3.38"
+        versionCode = 87
+        versionName = "2.3.39"
 
         vectorDrawables {
             useSupportLibrary = true
@@ -21,11 +21,14 @@ android {
 
     signingConfigs {
         create("release") {
+            // 签名密钥与密码通过环境变量提供（CI 用 GitHub Secrets 注入），
+            // 不要把 keystore 或明文密码提交进仓库。
+            val storePwd = System.getenv("KEYSTORE_PASSWORD").orEmpty()
             storeFile = file("../keystore/release.p12")
             storeType = "PKCS12"
-            storePassword = "aitranslate2026"
-            keyAlias = "aitranslate"
-            keyPassword = "aitranslate2026"
+            storePassword = storePwd
+            keyAlias = System.getenv("KEY_ALIAS") ?: "aitranslate"
+            keyPassword = System.getenv("KEY_PASSWORD") ?: storePwd
         }
     }
 
@@ -38,6 +41,10 @@ android {
                 "proguard-rules.pro"
             )
         }
+    }
+
+    buildFeatures {
+        buildConfig = true
     }
 
     compileOptions {
